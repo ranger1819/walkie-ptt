@@ -12,6 +12,10 @@ SOURCE_VOICE_COMMUNICATION = 7
 STREAM_MUSIC = 3
 MODE_STREAM = 1
 STATE_INITIALIZED = 1
+USAGE_MEDIA = 1
+CONTENT_TYPE_SPEECH = 1
+GET_DEVICES_OUTPUTS = 2
+TYPE_BUILTIN_SPEAKER = 2
 
 
 class AndroidAudio:
@@ -52,12 +56,41 @@ class AndroidAudio:
                 rec.release()
 
     # ---- speaker ---------------------------------------------------------
-    def play(self, data):
-        if self._track is None:
-            size = max(self.AudioTrack.getMinBufferSize(
-                RATE, CHANNEL_OUT_MONO, ENCODING_PCM_16BIT), CHUNK * 4)
+    def _new_track(self):
+        """Media-volume output, pinned to the loudspeaker (not the earpiece)."""
+        size = max(self.AudioTrack.getMinBufferSize(
+            RATE, CHANNEL_OUT_MONO, ENCODING_PCM_16BIT), CHUNK * 4)
+        track = None
+        try:
+            attrs = autoclass("android.media.AudioAttributes$Builder")() \
+                .setUsage(USAGE_MEDIA).setContentType(CONTENT_TYPE_SPEECH).build()
+            fmt = autoclass("android.media.AudioFormat$Builder")() \
+                .setSampleRate(RATE).setEncoding(ENCODING_PCM_16BIT) \
+                .setChannelMask(CHANNEL_OUT_MONO).build()
+            track = self.AudioTrack(attrs, fmt, size, MODE_STREAM, 0)
+            if track.getState() != STATE_INITIALIZED:
+                track.release()
+                track = None
+        except Exception:
+            track = None
+        if track is None:
             track = self.AudioTrack(STREAM_MUSIC, RATE, CHANNEL_OUT_MONO,
                                     ENCODING_PCM_16BIT, size, MODE_STREAM)
+        try:
+            Context = autoclass("android.content.Context")
+            manager = cast("android.media.AudioManager",
+                           app_context().getSystemService(Context.AUDIO_SERVICE))
+            for device in manager.getDevices(GET_DEVICES_OUTPUTS):
+                if device.getType() == TYPE_BUILTIN_SPEAKER:
+                    track.setPreferredDevice(device)
+                    break
+        except Exception:
+            pass
+        return track
+
+    def play(self, data):
+        if self._track is None:
+            track = self._new_track()
             track.play()
             self._track = track
         self._track.write(bytes(data), 0, len(data))
@@ -153,3 +186,20 @@ def release_locks():
             _locks.pop().release()
         except Exception:
             pass
+
+
+def system_bar_insets(surface_height):
+    """(top, bottom) pixels covered by the status and navigation bars when
+    the app is drawn edge to edge (Android 15+); (0, 0) otherwise."""
+    try:
+        activity = autoclass("org.kivy.android.PythonActivity").mActivity
+        view = activity.getWindow().getDecorView()
+        insets = view.getRootWindowInsets()
+        if insets is None:
+            return None                    # not laid out yet, ask again
+        if surface_height < view.getHeight() - 2:
+            return (0, 0)                  # system already keeps us clear
+        return (int(insets.getSystemWindowInsetTop()),
+                int(insets.getSystemWindowInsetBottom()))
+    except Exception:
+        return (0, 0)

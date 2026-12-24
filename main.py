@@ -9,6 +9,7 @@ from kivy.properties import ListProperty, NumericProperty, StringProperty
 from kivy.uix.widget import Widget
 from kivy.utils import platform
 
+import crashlog
 import geo
 from pttcore import Core
 
@@ -59,7 +60,7 @@ KV = """
 
 BoxLayout:
     orientation: 'vertical'
-    padding: dp(24)
+    padding: dp(24), dp(24) + app.pad_top, dp(24), dp(24) + app.pad_bottom
     spacing: dp(16)
     canvas.before:
         Color:
@@ -144,6 +145,8 @@ class WalkieApp(App):
     distance = StringProperty("")
     arrow_angle = NumericProperty(0)
     arrow_shown = NumericProperty(0)
+    pad_top = NumericProperty(0)        # room for the status bar
+    pad_bottom = NumericProperty(0)     # room for the navigation bar
     badge_text = StringProperty("OFFLINE")
     badge_color = ListProperty(OFFLINE)
     hint = StringProperty(HELP)
@@ -158,6 +161,8 @@ class WalkieApp(App):
         self.gps = None
         self.compass = None
         self.bearing = None             # direction to the other phone
+        self.last_problem = crashlog.take()
+        self.insets_done = False
         self.sent_fix_time = 0.0
         self.ticks = 0
         self.mic_ok = platform != "android"
@@ -245,9 +250,21 @@ class WalkieApp(App):
             self.sent_fix_time = fix[3]
             self.core.set_position(fix[0], fix[1], fix[2], fix[3])
 
+    def _housekeeping(self):
+        if platform == "android" and not self.insets_done and self.ticks % 3 == 0:
+            import androidaudio
+            insets = androidaudio.system_bar_insets(Window.height)
+            if insets is not None or self.ticks > 50:
+                self.insets_done = True
+                if insets:
+                    self.pad_top, self.pad_bottom = insets
+        if self.ticks % 25 == 0:
+            self.last_problem = crashlog.take() or self.last_problem
+
     def _refresh(self, _dt):
         core = self.core
         self.ticks += 1
+        self._housekeeping()
         if hasattr(core, "poll"):
             core.poll()                 # also tells the service we are on screen
         self._update_gps()
@@ -277,6 +294,8 @@ class WalkieApp(App):
                 self.started_at = time.time()
             elif time.time() - self.started_at > 6:
                 error = "Background service is not responding. Close and reopen the app."
+        if not error and self.last_problem:
+            error = "Last problem: " + self.last_problem
         if error:
             self.hint = error
         elif not self.mic_ok:
@@ -332,4 +351,9 @@ class WalkieApp(App):
 
 
 if __name__ == "__main__":
-    WalkieApp().run()
+    crashlog.install("app")
+    try:
+        WalkieApp().run()
+    except Exception:
+        crashlog.record("app")
+        raise

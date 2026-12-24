@@ -5,6 +5,7 @@ import time
 from jnius import autoclass
 
 import androidaudio
+import crashlog
 from pttcore import Core
 from pttservice import ServiceLoop
 
@@ -45,4 +46,12 @@ def main():
     loop.run_forever()
 
 
-main()
+crashlog.install("service")
+try:
+    main()
+except Exception:
+    crashlog.record("service")
+    # stay alive instead of exiting: an exit makes Android restart the
+    # service in a loop and show "app keeps crashing"
+    while True:
+        time.sleep(60)

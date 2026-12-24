@@ -58,6 +58,14 @@ jobs:
             .buildozer
           key: buildozer-${{ hashFiles('buildozer.spec') }}
 
+      # Keep the same signing key between builds so a new APK installs
+      # over the old one without uninstalling first.
+      - name: Reuse debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
+
       - name: Build APK
         run: buildozer -v android debug
 
