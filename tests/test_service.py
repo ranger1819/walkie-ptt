@@ -6,20 +6,22 @@ from pttservice import Remote, ServiceLoop
 import pttservice
 from test_core import FakeAudio
 
-pttservice.RING_AFTER_IDLE = 2.0
+pttservice.RING_MAX = 1.5
 
 def main():
     pa, pb = 50821, 50822
     ctrl = ("127.0.0.1", 50823)
-    rings = []
+    events = []
+    class Alert:
+        def start(self): events.append(("start", len(spk.played)))
+        def stop_ring(self): events.append(("stop_ring", len(spk.played)))
+        def stop(self): events.append(("stop", len(spk.played)))
     spk = FakeAudio(9)
     # phone A = service + screen ; phone B = plain Core
     a_core = Core(spk, port=pa, broadcast_addrs=lambda: ["127.0.0.1"])
     orig = a_core._send
     a_core._send = lambda t, p, addr: orig(t, p, ("127.0.0.1", pb) if addr == ("127.0.0.1", pa) else addr)
-    def ring():
-        rings.append(len(spk.played)); time.sleep(0.5)
-    svc = ServiceLoop(a_core, ring=ring, ctrl_addr=ctrl)
+    svc = ServiceLoop(a_core, alert=Alert(), ctrl_addr=ctrl)
     svc.start(); svc.run_in_thread()
     b_audio = FakeAudio(2)
     b = Core(b_audio, port=pb, broadcast_addrs=lambda: ["127.0.0.1"])
@@ -42,26 +44,38 @@ def main():
     assert mic.mic_opened == 1 and mic.mic_closed == 1
     print("screen -> B ok:", len(b_audio.played), "packets")
 
-    # B talks while screen is open -> plays, no ring, screen shows receiving
+    # B talks while screen is open -> plays at once, no ringing
     b.start_talking(); pump(0.8)
     assert ui.receiving()
     b.stop_talking(); pump(0.5)
-    assert rings == [] and len(spk.played) >= 10, (rings, len(spk.played))
-    print("B -> A with app open: no ring ok")
+    assert events == [] and len(spk.played) >= 10, (events, len(spk.played))
+    print("B -> A with app open: plays live, no ring ok")
 
-    # app closed (no polling) and quiet for a while -> ring first, then full message
-    time.sleep(2.8)
+    # app closed (no polling): rings like a call and HOLDS the message
+    time.sleep(2.0)
     before = len(spk.played)
-    b.start_talking(); time.sleep(1.0); b.stop_talking(); time.sleep(1.2)
-    assert len(rings) == 1 and rings[0] == before, (rings, before)
-    got = len(spk.played) - before
-    assert got >= 20, got            # nothing lost while ringing
-    print("B -> A with app closed: rang once, then played", got, "packets")
+    b.start_talking(); time.sleep(1.0); b.stop_talking(); time.sleep(0.4)
+    assert events == [("start", before)], events
+    assert len(spk.played) == before and svc.waiting      # nothing played yet
+    print("app closed: ringing, message held ok")
 
-    # quick follow-up message does not ring again
-    b.start_talking(); time.sleep(0.5); b.stop_talking(); time.sleep(0.5)
-    assert len(rings) == 1
-    print("follow-up: no second ring ok")
+    # nobody answers: ringing stops after RING_MAX, message still held
+    time.sleep(1.2)
+    assert events[-1][0] == "stop_ring" and len(spk.played) == before and svc.waiting, events
+    print("unanswered: ring stopped, message kept ok")
+
+    # user opens the app -> alert cleared, the whole message plays
+    pump(1.5)
+    assert events[-1][0] == "stop" and not svc.waiting, events
+    got = len(spk.played) - before
+    assert got >= 20, got
+    print("app opened: played the held message,", got, "packets")
+
+    # a second message while the app stays open plays live, no new ring
+    n = len(events)
+    b.start_talking(); pump(0.6); b.stop_talking(); pump(0.4)
+    assert len(events) == n
+    print("app still open: no second ring ok")
     ui.close(); svc.stop(); b.stop(); time.sleep(0.8)
     print("ALL OK")
 

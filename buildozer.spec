@@ -5,7 +5,7 @@ package.domain = org.ranger1819
 source.dir = .
 source.include_exts = py
 source.exclude_dirs = tests, bin, .github, .buildozer
-version = 0.5
+version = 0.6
 
 # charset-normalizer is pinned to a pure-Python release: newer ones ship
 # Android-specific files that the build tool cannot install yet.
@@ -16,7 +16,7 @@ requirements = python3,kivy,pyjnius,charset_normalizer==2.1.1
 orientation = portrait
 fullscreen = 0
 
-android.permissions = INTERNET,RECORD_AUDIO,ACCESS_WIFI_STATE,ACCESS_NETWORK_STATE,CHANGE_WIFI_MULTICAST_STATE,WAKE_LOCK,FOREGROUND_SERVICE,FOREGROUND_SERVICE_MEDIA_PLAYBACK,POST_NOTIFICATIONS,ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION
+android.permissions = INTERNET,RECORD_AUDIO,ACCESS_WIFI_STATE,ACCESS_NETWORK_STATE,CHANGE_WIFI_MULTICAST_STATE,WAKE_LOCK,VIBRATE,FOREGROUND_SERVICE,FOREGROUND_SERVICE_MEDIA_PLAYBACK,POST_NOTIFICATIONS,ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION
 # keeps listening when the app is closed
 services = Walkie:service.py:foreground:sticky:foregroundServiceType=mediaPlayback
 # Target a recent Android so new phones do not warn that the app is

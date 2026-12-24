@@ -16,15 +16,18 @@ import time
 
 CTRL_ADDR = ("127.0.0.1", 50708)
 UI_VISIBLE_WINDOW = 1.5      # seconds since the last "U" from the screen
+RING_MAX = 60.0              # stop ringing after this long; message is kept
 LOC_FMT = "!dddd"            # latitude, longitude, accuracy, time of fix
 LOC_LEN = struct.calcsize(LOC_FMT)
-RING_AFTER_IDLE = 15.0       # ring only if nothing was heard for this long
 
 
 class ServiceLoop:
-    def __init__(self, core, ring=None, ctrl_addr=CTRL_ADDR):
+    def __init__(self, core, alert=None, ctrl_addr=CTRL_ADDR):
         self.core = core
-        self.ring = ring                 # function that rings (blocking)
+        # alert.start() rings like a call, alert.stop_ring() goes quiet but
+        # leaves the "missed" notice, alert.stop() clears everything
+        self.alert = alert
+        self.waiting = False             # a message is being held for the user
         self.ctrl_addr = ctrl_addr
         self.last_ui = 0.0
         self._running = False
@@ -35,8 +38,31 @@ class ServiceLoop:
         return (time.time() - self.last_ui) < UI_VISIBLE_WINDOW
 
     def _before_message(self, idle):
-        if self.ring and not self.ui_visible() and idle > RING_AFTER_IDLE:
-            self.ring()
+        """Called just before an incoming message starts playing. If the app
+        is not on screen, ring like a call and hold the message until the
+        user opens the app; it then plays on the loudspeaker."""
+        if self.ui_visible():
+            return
+        self.waiting = True
+        ringing = False
+        try:
+            if self.alert:
+                self.alert.start()
+                ringing = True
+            started = time.time()
+            while self._running and not self.ui_visible():
+                if ringing and time.time() - started > RING_MAX:
+                    self.alert.stop_ring()
+                    ringing = False
+                time.sleep(0.2)
+        finally:
+            self.waiting = False
+            if self.alert:
+                try:
+                    self.alert.stop()
+                except Exception:
+                    pass
+        time.sleep(0.4)                  # let the screen come up first
 
     def start(self):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

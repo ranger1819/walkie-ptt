@@ -311,8 +311,9 @@ class WalkieApp(App):
             self.hint = HELP
         else:
             self.hint = ("Hold the button while you speak, release to listen.\n"
-                         "You can leave this app: the phone rings when a "
-                         "message comes in.")
+                         "You can leave this app: the phone rings like a "
+                         "call when a message comes in. Open the app to "
+                         "hear it.")
             if self.arrow_shown:
                 self.hint += "\nHold the phone flat: the arrow points to the other phone."
 

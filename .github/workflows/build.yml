@@ -8,6 +8,11 @@ on:
 permissions:
   contents: write
 
+# a newer push replaces a build that is still running
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-22.04
