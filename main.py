@@ -63,7 +63,16 @@ BoxLayout:
         valign: 'middle'
         text_size: self.width, None
         size_hint_y: None
-        height: dp(120)
+        height: dp(110)
+    TalkButton:
+        text: 'Turn off'
+        font_size: sp(15)
+        bold: False
+        color: 0.95, 0.6, 0.6, 1
+        bg: [0, 0, 0, 0]
+        size_hint_y: None
+        height: dp(40)
+        on_release: app.turn_off()
 """
 
 HELP = ("No other phone found yet.\n"
@@ -86,24 +95,32 @@ class WalkieApp(App):
         return Builder.load_string(KV)
 
     def on_start(self):
-        audio = None
-        addrs = None
         if platform == "android":
             from android.permissions import Permission, request_permissions
             import androidaudio
-            request_permissions([Permission.RECORD_AUDIO], self._on_permissions)
-            androidaudio.acquire_wifi_lock()
-            audio = androidaudio.AndroidAudio()
-            addrs = androidaudio.broadcast_addrs
-        self.core = Core(audio=audio, broadcast_addrs=addrs)
-        try:
-            self.core.start()
-        except OSError as exc:
-            self.status = "Network error: %s" % exc
+            from pttservice import Remote
+            request_permissions(
+                [Permission.RECORD_AUDIO, "android.permission.POST_NOTIFICATIONS"],
+                self._on_permissions)
+            self._start_service()
+            self.core = Remote(androidaudio.AndroidAudio())
+        else:
+            self.core = Core()
+            try:
+                self.core.start()
+            except OSError as exc:
+                self.status = "Network error: %s" % exc
         Clock.schedule_interval(self._refresh, 0.2)
 
+    def _start_service(self):
+        from jnius import autoclass
+        activity = autoclass("org.kivy.android.PythonActivity").mActivity
+        service = autoclass("org.ranger1819.walkieptt.ServiceWalkie")
+        service.start(activity, "", "Walkie PTT", "Listening for messages", "")
+
     def _on_permissions(self, permissions, grants):
-        self.mic_ok = bool(grants) and all(grants)
+        from android.permissions import Permission, check_permission
+        self.mic_ok = check_permission(Permission.RECORD_AUDIO)
 
     def talk(self, down):
         if not self.core:
@@ -119,6 +136,8 @@ class WalkieApp(App):
 
     def _refresh(self, _dt):
         core = self.core
+        if hasattr(core, "poll"):
+            core.poll()                 # also tells the service we are on screen
         n = core.peer_count()
         if core.talking:
             self.button_color, self.button_text = TALK, "TALKING"
@@ -132,27 +151,45 @@ class WalkieApp(App):
             self.status = "Connected to 1 phone"
         else:
             self.status = "Connected to %d phones" % n
-        if core.error:
-            self.hint = core.error
+        error = core.error or getattr(core, "service_error", "")
+        if error:
+            self.hint = error
         elif not self.mic_ok:
             self.hint = ("Microphone permission is needed to talk.\n"
                          "Allow it in Settings > Apps > Walkie PTT.")
         elif n == 0:
             self.hint = HELP
         else:
-            self.hint = "Hold the button while you speak, release to listen."
+            self.hint = ("Hold the button while you speak, release to listen.\n"
+                         "You can leave this app: the phone rings when a "
+                         "message comes in.")
 
     def on_pause(self):
         if self.core:
             self.core.stop_talking()
         return True
 
-    def on_stop(self):
+    def turn_off(self):
+        """Stop listening in the background and close the app."""
         if self.core:
-            self.core.stop()
+            self.core.stop_talking()
         if platform == "android":
-            import androidaudio
-            androidaudio.release_wifi_lock()
+            from jnius import autoclass
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            autoclass("org.ranger1819.walkieptt.ServiceWalkie").stop(activity)
+        self.stop()
+
+    def on_resume(self):
+        if platform == "android":
+            self._start_service()       # in case Android stopped it
+
+    def on_stop(self):
+        # the background service keeps running on purpose
+        if self.core:
+            if hasattr(self.core, "close"):
+                self.core.close()
+            else:
+                self.core.stop()
 
 
 if __name__ == "__main__":

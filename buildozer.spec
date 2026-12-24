@@ -5,14 +5,16 @@ package.domain = org.ranger1819
 source.dir = .
 source.include_exts = py
 source.exclude_dirs = tests, bin, .github, .buildozer
-version = 0.1
+version = 0.2
 
 requirements = python3,kivy,pyjnius
 
 orientation = portrait
 fullscreen = 0
 
-android.permissions = INTERNET,RECORD_AUDIO,ACCESS_WIFI_STATE,ACCESS_NETWORK_STATE,CHANGE_WIFI_MULTICAST_STATE,WAKE_LOCK
+android.permissions = INTERNET,RECORD_AUDIO,ACCESS_WIFI_STATE,ACCESS_NETWORK_STATE,CHANGE_WIFI_MULTICAST_STATE,WAKE_LOCK,FOREGROUND_SERVICE,POST_NOTIFICATIONS
+# keeps listening when the app is closed
+services = Walkie:service.py:foreground:sticky
 android.minapi = 24
 # 64-bit phones (almost everything since ~2018).
 # For an older 32-bit phone use: arm64-v8a, armeabi-v7a

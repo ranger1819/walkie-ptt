@@ -69,6 +69,7 @@ def main():
     a.start_talking()
     time.sleep(0.6)
     a.stop_talking()
+    time.sleep(0.3)   # let packets already in flight be discarded
     b.stop_talking()
     time.sleep(0.3)
     assert len(b_audio.played) == n_before

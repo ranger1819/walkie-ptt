@@ -101,31 +101,55 @@ def broadcast_addrs():
     return list(addrs)
 
 
-_multicast_lock = None
+_locks = []
 
 
-def acquire_wifi_lock():
-    """Ask Android not to filter broadcast packets on Wi-Fi."""
-    global _multicast_lock
+def app_context():
+    """Application context, whether we run in the service or the screen."""
     try:
-        PythonActivity = autoclass("org.kivy.android.PythonActivity")
-        Context = autoclass("android.content.Context")
-        ctx = PythonActivity.mActivity.getApplicationContext()
+        svc = autoclass("org.kivy.android.PythonService").mService
+        if svc is not None:
+            return svc.getApplicationContext()
+    except Exception:
+        pass
+    activity = autoclass("org.kivy.android.PythonActivity").mActivity
+    return activity.getApplicationContext()
+
+
+def acquire_locks(keep_awake=False):
+    """Stop Android filtering Wi-Fi broadcasts; with keep_awake also keep
+    Wi-Fi and the processor running while the screen is off."""
+    Context = autoclass("android.content.Context")
+    ctx = app_context()
+    try:
         wifi = cast("android.net.wifi.WifiManager",
                     ctx.getSystemService(Context.WIFI_SERVICE))
         lock = wifi.createMulticastLock("walkieptt")
         lock.setReferenceCounted(False)
         lock.acquire()
-        _multicast_lock = lock
+        _locks.append(lock)
+        if keep_awake:
+            wlock = wifi.createWifiLock(3, "walkieptt")   # high performance
+            wlock.setReferenceCounted(False)
+            wlock.acquire()
+            _locks.append(wlock)
     except Exception:
         pass
-
-
-def release_wifi_lock():
-    global _multicast_lock
-    lock, _multicast_lock = _multicast_lock, None
-    if lock is not None:
+    if keep_awake:
         try:
-            lock.release()
+            power = cast("android.os.PowerManager",
+                         ctx.getSystemService(Context.POWER_SERVICE))
+            wake = power.newWakeLock(1, "walkieptt:listen")  # CPU only
+            wake.setReferenceCounted(False)
+            wake.acquire()
+            _locks.append(wake)
+        except Exception:
+            pass
+
+
+def release_locks():
+    while _locks:
+        try:
+            _locks.pop().release()
         except Exception:
             pass

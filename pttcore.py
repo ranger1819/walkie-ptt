@@ -52,11 +52,15 @@ class Core:
         self._broadcast_addrs = broadcast_addrs or (lambda: ["255.255.255.255"])
         self.my_id = os.urandom(4)
         self.peers = {}            # (ip, port) -> last time heard
-        self.talking = False
+        self._talking = False
+        self._relay_until = 0.0
         self.last_rx_audio = 0.0
         self.error = ""
+        # optional hook called with the seconds of silence before a new
+        # incoming message starts playing; it may block (e.g. to ring)
+        self.before_message = None
         self._lock = threading.Lock()
-        self._play_q = queue.Queue(maxsize=25)   # about one second
+        self._play_q = queue.Queue(maxsize=750)  # about 30 seconds
         self._running = False
         self._sock = None
         self._threads = []
@@ -107,15 +111,32 @@ class Core:
         return (time.time() - self.last_rx_audio) < RX_ACTIVE_WINDOW
 
     # ---- talking ---------------------------------------------------------
+    @property
+    def talking(self):
+        return self._talking or time.time() < self._relay_until
+
+    def send_audio(self, data):
+        """Send one chunk of microphone audio to every known phone."""
+        targets = self.peer_list()
+        if not targets:
+            targets = [(ip, self.port) for ip in self._broadcast_addrs()]
+        for addr in targets:
+            self._send(T_AUDIO, data, addr)
+
+    def relay_audio(self, data):
+        """Audio recorded elsewhere (the app screen) and handed to us to send."""
+        self._relay_until = time.time() + 0.3
+        self.send_audio(data)
+
     def start_talking(self):
-        if self.talking or not self._running:
+        if self._talking or not self._running:
             return
-        self.talking = True
+        self._talking = True
         self._talk_thread = threading.Thread(target=self._talk_loop, daemon=True)
         self._talk_thread.start()
 
     def stop_talking(self):
-        self.talking = False
+        self._talking = False
         t = self._talk_thread
         if t is not None and t is not threading.current_thread():
             t.join(timeout=1.0)
@@ -125,21 +146,16 @@ class Core:
         try:
             if not self.audio.mic_open():
                 self.error = "Microphone not available"
-                self.talking = False
+                self._talking = False
                 return
             self.error = ""
-            while self.talking and self._running:
+            while self._talking and self._running:
                 data = self.audio.mic_read(CHUNK)
-                if not data:
-                    continue
-                targets = self.peer_list()
-                if not targets:
-                    targets = [(ip, self.port) for ip in self._broadcast_addrs()]
-                for addr in targets:
-                    self._send(T_AUDIO, data, addr)
+                if data:
+                    self.send_audio(data)
         except Exception as exc:            # keep the app alive on audio errors
             self.error = "Mic error: %s" % exc
-            self.talking = False
+            self._talking = False
         finally:
             try:
                 self.audio.mic_close()
@@ -213,13 +229,21 @@ class Core:
                         pass
 
     def _play_loop(self):
+        last_play = 0.0
         while self._running:
             try:
                 data = self._play_q.get(timeout=0.5)
             except queue.Empty:
                 continue
+            idle = time.time() - last_play
+            if self.before_message is not None and idle > 1.0:
+                try:
+                    self.before_message(idle)   # packets keep queuing meanwhile
+                except Exception:
+                    pass
             try:
                 self.audio.play(data)
+                last_play = time.time()
             except Exception as exc:
                 self.error = "Speaker error: %s" % exc
         self.audio.thread_done()
