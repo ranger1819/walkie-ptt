@@ -5,7 +5,8 @@ from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
 from kivy.lang import Builder
-from kivy.properties import ListProperty, StringProperty
+from kivy.properties import ListProperty, NumericProperty, StringProperty
+from kivy.uix.widget import Widget
 from kivy.utils import platform
 
 import geo
@@ -17,9 +18,32 @@ LISTEN = [0.16, 0.62, 0.38, 1]
 ONLINE = [0.13, 0.55, 0.33, 1]
 OFFLINE = [0.62, 0.18, 0.18, 1]
 
+class Arrow(Widget):
+    """Filled pointer. angle is degrees clockwise from straight up."""
+    angle = NumericProperty(0)
+    shown = NumericProperty(0)
+
+
 KV = """
 #:import dp kivy.metrics.dp
 #:import sp kivy.metrics.sp
+
+<Arrow>:
+    size_hint: None, None
+    size: (dp(46), dp(46)) if self.shown else (0, dp(46))
+    opacity: 1 if self.shown else 0
+    canvas:
+        PushMatrix
+        Rotate:
+            angle: -self.angle
+            origin: self.center
+        Color:
+            rgba: 0.98, 0.80, 0.25, 1
+        Triangle:
+            points: [self.center_x, self.top, self.x + self.width * 0.12, self.y + self.height * 0.06, self.center_x, self.y + self.height * 0.30]
+        Triangle:
+            points: [self.center_x, self.top, self.right - self.width * 0.12, self.y + self.height * 0.06, self.center_x, self.y + self.height * 0.30]
+        PopMatrix
 
 <TalkButton@ButtonBehavior+Label>:
     bg: [0.2, 0.23, 0.28, 1]
@@ -69,15 +93,21 @@ BoxLayout:
         color: 0.75, 0.85, 1, 1
         size_hint_y: None
         height: dp(28)
-    Label:
-        text: app.distance
-        font_size: sp(15)
-        color: 0.95, 0.85, 0.55, 1
-        halign: 'center'
-        valign: 'middle'
-        text_size: self.width, None
+    BoxLayout:
         size_hint_y: None
-        height: dp(44)
+        height: dp(48)
+        spacing: dp(10)
+        Arrow:
+            angle: app.arrow_angle
+            shown: app.arrow_shown
+            pos_hint: {'center_y': 0.5}
+        Label:
+            text: app.distance
+            font_size: sp(15)
+            color: 0.95, 0.85, 0.55, 1
+            halign: 'center'
+            valign: 'middle'
+            text_size: self.width, None
     TalkButton:
         text: app.button_text
         bg: app.button_color
@@ -112,6 +142,8 @@ HELP = ("No other phone found yet.\n"
 class WalkieApp(App):
     status = StringProperty("Starting...")
     distance = StringProperty("")
+    arrow_angle = NumericProperty(0)
+    arrow_shown = NumericProperty(0)
     badge_text = StringProperty("OFFLINE")
     badge_color = ListProperty(OFFLINE)
     hint = StringProperty(HELP)
@@ -124,6 +156,8 @@ class WalkieApp(App):
         self.service_error = ""
         self.started_at = None
         self.gps = None
+        self.compass = None
+        self.bearing = None             # direction to the other phone
         self.sent_fix_time = 0.0
         self.ticks = 0
         self.mic_ok = platform != "android"
@@ -142,7 +176,10 @@ class WalkieApp(App):
                  Permission.ACCESS_FINE_LOCATION,
                  Permission.ACCESS_COARSE_LOCATION],
                 self._on_permissions)
+            import androidcompass
             self.gps = androidgps.Gps()
+            self.compass = androidcompass.Compass()
+            self.compass.start()
             self._start_service()
             self.core = Remote(androidaudio.AndroidAudio())
         else:
@@ -152,6 +189,7 @@ class WalkieApp(App):
             except OSError as exc:
                 self.status = "Network error: %s" % exc
         Clock.schedule_interval(self._refresh, 0.2)
+        Clock.schedule_interval(self._turn_arrow, 1 / 15.0)
 
     def _start_service(self):
         try:
@@ -182,6 +220,17 @@ class WalkieApp(App):
     def my_fix(self):
         return self.gps.fix if self.gps else None
 
+    def heading(self):
+        return self.compass.heading if self.compass else None
+
+    def _turn_arrow(self, _dt):
+        heading = self.heading()
+        if self.bearing is None or heading is None:
+            self.arrow_shown = 0
+            return
+        self.arrow_angle = (self.bearing - heading) % 360
+        self.arrow_shown = 1
+
     def _update_gps(self):
         gps = self.gps
         if gps is None:
@@ -205,7 +254,9 @@ class WalkieApp(App):
         n = core.peer_count()
         self.badge_text = "ONLINE" if n else "OFFLINE"
         self.badge_color = ONLINE if n else OFFLINE
-        self.distance = geo.describe(self.my_fix(), core.info())
+        info = core.info()
+        self.distance = geo.describe(self.my_fix(), info)
+        self.bearing = geo.arrow_bearing(self.my_fix(), info)
         if core.talking:
             self.button_color, self.button_text = TALK, "TALKING"
         elif core.receiving():
@@ -235,18 +286,24 @@ class WalkieApp(App):
             self.hint = ("Lost contact with the other phone.\n"
                          "It reconnects by itself when you are back in range "
                          "and on the same hotspot.")
+            if self.arrow_shown:
+                self.hint += "\nThe arrow points to its last known spot."
         elif n == 0:
             self.hint = HELP
         else:
             self.hint = ("Hold the button while you speak, release to listen.\n"
                          "You can leave this app: the phone rings when a "
                          "message comes in.")
+            if self.arrow_shown:
+                self.hint += "\nHold the phone flat: the arrow points to the other phone."
 
     def on_pause(self):
         if self.core:
             self.core.stop_talking()
         if self.gps:
             self.gps.stop()             # restarted by _refresh on return
+        if self.compass:
+            self.compass.stop()
         return True
 
     def turn_off(self):
@@ -262,6 +319,8 @@ class WalkieApp(App):
     def on_resume(self):
         if platform == "android":
             self._start_service()       # in case Android stopped it
+        if self.compass:
+            self.compass.start()
 
     def on_stop(self):
         # the background service keeps running on purpose

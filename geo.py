@@ -13,13 +13,18 @@ def distance_m(lat1, lon1, lat2, lon2):
     return 2 * EARTH_RADIUS_M * math.asin(min(1.0, math.sqrt(a)))
 
 
-def compass(lat1, lon1, lat2, lon2):
-    """Direction from point 1 to point 2 as N, NE, E, ..."""
+def bearing_deg(lat1, lon1, lat2, lon2):
+    """Direction from point 1 to point 2, degrees clockwise from north."""
     p1, p2 = math.radians(lat1), math.radians(lat2)
     dl = math.radians(lon2 - lon1)
     y = math.sin(dl) * math.cos(p2)
     x = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl)
-    bearing = (math.degrees(math.atan2(y, x)) + 360) % 360
+    return (math.degrees(math.atan2(y, x)) + 360) % 360
+
+
+def compass(lat1, lon1, lat2, lon2):
+    """Direction from point 1 to point 2 as N, NE, E, ..."""
+    bearing = bearing_deg(lat1, lon1, lat2, lon2)
     return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][int((bearing + 22.5) // 45) % 8]
 
 
@@ -78,3 +83,18 @@ def describe(my_fix, info):
     d = distance_m(my_fix[0], my_fix[1], peer[0], peer[1])
     return "Last known spot: %s to the %s\n%s" % (
         fmt_distance(d), compass(my_fix[0], my_fix[1], peer[0], peer[1]), contact)
+
+
+def arrow_bearing(my_fix, info):
+    """Bearing to the other phone (or its last known spot) for the arrow,
+    or None when a direction would be meaningless: positions unknown, or
+    the phones are closer together than the GPS error."""
+    peer = info.get("peer_pos")
+    if not my_fix or not peer:
+        return None
+    if info.get("peers", 0) == 0 and info.get("last_heard_ago") is None:
+        return None
+    d = distance_m(my_fix[0], my_fix[1], peer[0], peer[1])
+    if d <= my_fix[2] + peer[2]:
+        return None
+    return bearing_deg(my_fix[0], my_fix[1], peer[0], peer[1])
