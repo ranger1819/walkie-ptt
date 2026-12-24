@@ -9,7 +9,9 @@ version = 0.4
 
 # charset-normalizer is pinned to a pure-Python release: newer ones ship
 # Android-specific files that the build tool cannot install yet.
-requirements = python3,kivy,pyjnius,charset-normalizer==2.1.1
+# (spelled with an underscore on purpose: the build tool only recognises
+# the pin that way)
+requirements = python3,kivy,pyjnius,charset_normalizer==2.1.1
 
 orientation = portrait
 fullscreen = 0
