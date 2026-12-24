@@ -7,6 +7,7 @@ This file has no Kivy or Android imports so it can be tested on a PC.
 import os
 import queue
 import socket
+import struct
 import threading
 import time
 
@@ -19,6 +20,8 @@ RATE = 16000          # samples per second, 16-bit mono
 CHUNK = 1280          # bytes per packet = 40 ms of audio
 PEER_TIMEOUT = 4.0    # seconds without a packet before a phone is dropped
 RX_ACTIVE_WINDOW = 0.4
+POS_FMT = "!ddfH"      # latitude, longitude, accuracy (m), age of fix (s)
+POS_LEN = struct.calcsize(POS_FMT)
 
 
 class NullAudio:
@@ -56,6 +59,9 @@ class Core:
         self._relay_until = 0.0
         self.last_rx_audio = 0.0
         self.error = ""
+        self.my_pos = None         # (lat, lon, accuracy, time of fix)
+        self.peer_pos = None       # same, for the phone heard most recently
+        self.last_heard = 0.0      # last time any other phone was heard
         # optional hook called with the seconds of silence before a new
         # incoming message starts playing; it may block (e.g. to ring)
         self.before_message = None
@@ -109,6 +115,28 @@ class Core:
 
     def receiving(self):
         return (time.time() - self.last_rx_audio) < RX_ACTIVE_WINDOW
+
+    def set_position(self, lat, lon, acc, when=None):
+        self.my_pos = (lat, lon, acc, when or time.time())
+
+    def info(self):
+        """Everything the screen shows, as plain data."""
+        now = time.time()
+        pos = self.peer_pos
+        return {
+            "peers": self.peer_count(),
+            "receiving": self.receiving(),
+            "error": self.error,
+            "peer_pos": [pos[0], pos[1], pos[2], now - pos[3]] if pos else None,
+            "last_heard_ago": (now - self.last_heard) if self.last_heard else None,
+        }
+
+    def _hello_payload(self):
+        pos = self.my_pos
+        if not pos:
+            return b""
+        age = int(min(65535, max(0, time.time() - pos[3])))
+        return struct.pack(POS_FMT, pos[0], pos[1], pos[2], age)
 
     # ---- talking ---------------------------------------------------------
     @property
@@ -182,8 +210,9 @@ class Core:
                 bcast = [(ip, self.port) for ip in self._broadcast_addrs()]
             except Exception:
                 bcast = [("255.255.255.255", self.port)]
+            hello = self._hello_payload()
             for addr in set(bcast + known):
-                self._send(T_HELLO, b"", addr)
+                self._send(T_HELLO, hello, addr)
             time.sleep(1.0)
         self.audio.thread_done()
 
@@ -206,13 +235,23 @@ class Core:
                 with self._lock:
                     self.peers.pop(addr, None)
                 continue
+            now = time.time()
             with self._lock:
                 is_new = addr not in self.peers
-                self.peers[addr] = time.time()
+                self.peers[addr] = now
+            self.last_heard = now
             if is_new:
                 # answer directly so discovery works even if only one
                 # direction of broadcast gets through
-                self._send(T_HELLO, b"", addr)
+                self._send(T_HELLO, self._hello_payload(), addr)
+            if ptype == T_HELLO and len(data) >= HEADER_LEN + POS_LEN:
+                try:
+                    lat, lon, acc, age = struct.unpack(
+                        POS_FMT, data[HEADER_LEN:HEADER_LEN + POS_LEN])
+                    if -90 <= lat <= 90 and -180 <= lon <= 180:
+                        self.peer_pos = (lat, lon, acc, now - age)
+                except struct.error:
+                    pass
             if ptype == T_AUDIO and not self.talking:
                 self.last_rx_audio = time.time()
                 payload = data[HEADER_LEN:]

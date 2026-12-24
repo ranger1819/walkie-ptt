@@ -5,14 +5,14 @@ package.domain = org.ranger1819
 source.dir = .
 source.include_exts = py
 source.exclude_dirs = tests, bin, .github, .buildozer
-version = 0.2
+version = 0.3
 
 requirements = python3,kivy,pyjnius
 
 orientation = portrait
 fullscreen = 0
 
-android.permissions = INTERNET,RECORD_AUDIO,ACCESS_WIFI_STATE,ACCESS_NETWORK_STATE,CHANGE_WIFI_MULTICAST_STATE,WAKE_LOCK,FOREGROUND_SERVICE,POST_NOTIFICATIONS
+android.permissions = INTERNET,RECORD_AUDIO,ACCESS_WIFI_STATE,ACCESS_NETWORK_STATE,CHANGE_WIFI_MULTICAST_STATE,WAKE_LOCK,FOREGROUND_SERVICE,POST_NOTIFICATIONS,ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION
 # keeps listening when the app is closed
 services = Walkie:service.py:foreground:sticky
 android.minapi = 24

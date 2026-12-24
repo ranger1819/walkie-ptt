@@ -4,16 +4,20 @@ The service owns the network and the speaker so messages arrive even when
 the app screen is closed. The screen talks to it over a local-only socket:
   screen -> service:  b"U"            "I am on screen" (answered with status)
                       b"A" + audio    microphone audio to send out
+                      b"L" + position this phone's GPS position
   service -> screen:  JSON status
 No Android imports here so this can be tested on a PC.
 """
 import json
 import socket
+import struct
 import threading
 import time
 
 CTRL_ADDR = ("127.0.0.1", 50708)
 UI_VISIBLE_WINDOW = 1.5      # seconds since the last "U" from the screen
+LOC_FMT = "!dddd"            # latitude, longitude, accuracy, time of fix
+LOC_LEN = struct.calcsize(LOC_FMT)
 RING_AFTER_IDLE = 15.0       # ring only if nothing was heard for this long
 
 
@@ -61,15 +65,13 @@ class ServiceLoop:
             if kind == b"A":
                 self.last_ui = time.time()
                 self.core.relay_audio(data[1:])
+            elif kind == b"L" and len(data) == 1 + LOC_LEN:
+                lat, lon, acc, when = struct.unpack(LOC_FMT, data[1:])
+                self.core.set_position(lat, lon, acc, when)
             elif kind == b"U":
                 self.last_ui = time.time()
-                status = {
-                    "peers": self.core.peer_count(),
-                    "receiving": self.core.receiving(),
-                    "error": self.core.error,
-                }
                 try:
-                    self._sock.sendto(json.dumps(status).encode(), addr)
+                    self._sock.sendto(json.dumps(self.core.info()).encode(), addr)
                 except OSError:
                     pass
         self.core.stop()
@@ -94,7 +96,8 @@ class Remote:
         self.chunk = chunk
         self.talking = False
         self.error = ""
-        self._state = {"peers": 0, "receiving": False, "error": ""}
+        self._state = {"peers": 0, "receiving": False, "error": "",
+                       "peer_pos": None, "last_heard_ago": None}
         self._last_status = 0.0
         self._thread = None
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -121,6 +124,21 @@ class Remote:
 
     def service_alive(self):
         return (time.time() - self._last_status) < 2.0
+
+    def info(self):
+        info = dict(self._state)
+        if not self.service_alive():
+            info["peers"] = 0
+            info["receiving"] = False
+        return info
+
+    def set_position(self, lat, lon, acc, when=None):
+        try:
+            self._sock.sendto(
+                b"L" + struct.pack(LOC_FMT, lat, lon, acc, when or time.time()),
+                self.ctrl_addr)
+        except OSError:
+            pass
 
     def peer_count(self):
         return int(self._state.get("peers", 0)) if self.service_alive() else 0
