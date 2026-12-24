@@ -1,4 +1,6 @@
 """Walkie PTT - offline push-to-talk between phones on the same Wi-Fi/hotspot."""
+import time
+
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
@@ -90,6 +92,8 @@ class WalkieApp(App):
     def build(self):
         self.title = "Walkie PTT"
         self.core = None
+        self.service_error = ""
+        self.started_at = None
         self.mic_ok = platform != "android"
         Window.allow_screensaver = False      # keep the screen on
         return Builder.load_string(KV)
@@ -113,10 +117,14 @@ class WalkieApp(App):
         Clock.schedule_interval(self._refresh, 0.2)
 
     def _start_service(self):
-        from jnius import autoclass
-        activity = autoclass("org.kivy.android.PythonActivity").mActivity
-        service = autoclass("org.ranger1819.walkieptt.ServiceWalkie")
-        service.start(activity, "", "Walkie PTT", "Listening for messages", "")
+        try:
+            from jnius import autoclass
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            service = autoclass("org.ranger1819.walkieptt.ServiceWalkie")
+            service.start(activity, "", "Walkie PTT", "Listening for messages", "")
+            self.service_error = ""
+        except Exception as exc:
+            self.service_error = "Could not start background service: %s" % exc
 
     def _on_permissions(self, permissions, grants):
         from android.permissions import Permission, check_permission
@@ -151,7 +159,14 @@ class WalkieApp(App):
             self.status = "Connected to 1 phone"
         else:
             self.status = "Connected to %d phones" % n
-        error = core.error or getattr(core, "service_error", "")
+        error = core.error or getattr(core, "service_error", "") or self.service_error
+        if not error and hasattr(core, "service_alive"):
+            if core.service_alive():
+                self.started_at = None
+            elif self.started_at is None:
+                self.started_at = time.time()
+            elif time.time() - self.started_at > 6:
+                error = "Background service is not responding. Close and reopen the app."
         if error:
             self.hint = error
         elif not self.mic_ok:

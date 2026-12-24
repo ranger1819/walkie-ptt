@@ -34,6 +34,22 @@ jobs:
       - name: Install buildozer
         run: python -m pip install --upgrade pip setuptools wheel virtualenv buildozer==1.6.0
 
+      # buildozer 1.6.0 picks the newest Android build-tools even when it is
+      # a release candidate, then asks for it under a name that does not exist.
+      - name: Make buildozer ignore pre-release build-tools
+        run: |
+          python - <<'PY'
+          import buildozer.targets.android as m
+          path = m.__file__
+          src = open(path).read()
+          old = "build_tools_versions.append(parse(version))"
+          new = ("v = parse(version)\n"
+                 "            if not v.is_prerelease:\n"
+                 "                build_tools_versions.append(v)")
+          assert old in src, "buildozer source changed, patch no longer applies"
+          open(path, "w").write(src.replace(old, new))
+          PY
+
       - name: Cache Android SDK/NDK and build files
         uses: actions/cache@v4
         with:
