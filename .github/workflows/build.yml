@@ -1,0 +1,63 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ant autoconf automake autopoint ccache cmake \
+            g++ gcc git lbzip2 libffi-dev libltdl-dev libtool libssl-dev make \
+            patch pkg-config unzip wget zip zlib1g-dev
+
+      - name: Install buildozer
+        run: python -m pip install --upgrade pip setuptools wheel virtualenv buildozer==1.6.0
+
+      - name: Cache Android SDK/NDK and build files
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            .buildozer
+          key: buildozer-${{ hashFiles('buildozer.spec') }}
+
+      - name: Build APK
+        run: buildozer -v android debug
+
+      - name: Keep APK as build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: walkie-ptt-apk
+          path: bin/*.apk
+
+      - name: Publish APK as the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp bin/*.apk walkie-ptt.apk
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest walkie-ptt.apk \
+            --target "$GITHUB_SHA" \
+            --title "Walkie PTT (latest build)" \
+            --notes "Download walkie-ptt.apk on your phone and open it to install."
