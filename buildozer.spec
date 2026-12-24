@@ -5,7 +5,7 @@ package.domain = org.ranger1819
 source.dir = .
 source.include_exts = py
 source.exclude_dirs = tests, bin, .github, .buildozer
-version = 0.6
+version = 0.7
 
 # charset-normalizer is pinned to a pure-Python release: newer ones ship
 # Android-specific files that the build tool cannot install yet.

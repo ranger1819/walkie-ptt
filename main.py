@@ -135,9 +135,9 @@ BoxLayout:
 """
 
 HELP = ("No other phone found yet.\n"
-        "1. Turn on the Wi-Fi hotspot on one phone\n"
-        "2. Join that hotspot from the other phone\n"
-        "3. Open this app on both phones")
+        "Far apart: turn on Tailscale and internet on both phones.\n"
+        "Nearby with no signal: turn on the hotspot on one phone and "
+        "join it from the other.")
 
 
 class WalkieApp(App):
@@ -272,6 +272,8 @@ class WalkieApp(App):
         self.badge_text = "ONLINE" if n else "OFFLINE"
         self.badge_color = ONLINE if n else OFFLINE
         info = core.info()
+        how = {"internet": " over the internet", "direct": " directly"}.get(
+            info.get("link", ""), "")
         self.distance = geo.describe(self.my_fix(), info)
         self.bearing = geo.arrow_bearing(self.my_fix(), info)
         if core.talking:
@@ -283,9 +285,9 @@ class WalkieApp(App):
         if n == 0:
             self.status = "Searching for the other phone..."
         elif n == 1:
-            self.status = "Connected to 1 phone"
+            self.status = "Connected to 1 phone" + how
         else:
-            self.status = "Connected to %d phones" % n
+            self.status = ("Connected to %d phones" % n) + how
         error = core.error or getattr(core, "service_error", "") or self.service_error
         if not error and hasattr(core, "service_alive"):
             if core.service_alive():
@@ -303,8 +305,8 @@ class WalkieApp(App):
                          "Allow it in Settings > Apps > Walkie PTT.")
         elif n == 0 and core.info().get("last_heard_ago") is not None:
             self.hint = ("Lost contact with the other phone.\n"
-                         "It reconnects by itself when you are back in range "
-                         "and on the same hotspot.")
+                         "It reconnects by itself once both phones are online "
+                         "with Tailscale on, or back on the same hotspot.")
             if self.arrow_shown:
                 self.hint += "\nThe arrow points to its last known spot."
         elif n == 0:

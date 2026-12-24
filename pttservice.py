@@ -122,7 +122,7 @@ class Remote:
         self.chunk = chunk
         self.talking = False
         self.error = ""
-        self._state = {"peers": 0, "receiving": False, "error": "",
+        self._state = {"peers": 0, "link": "", "receiving": False, "error": "",
                        "peer_pos": None, "last_heard_ago": None}
         self._last_status = 0.0
         self._thread = None
@@ -155,6 +155,7 @@ class Remote:
         info = dict(self._state)
         if not self.service_alive():
             info["peers"] = 0
+            info["link"] = ""
             info["receiving"] = False
         return info
 

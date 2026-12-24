@@ -19,6 +19,9 @@ HEADER_LEN = len(MAGIC) + 1 + 4
 RATE = 16000          # samples per second, 16-bit mono
 CHUNK = 1280          # bytes per packet = 40 ms of audio
 PEER_TIMEOUT = 4.0    # seconds without a packet before a phone is dropped
+FIXED_TIMEOUT = 10.0  # same, for the fixed internet addresses
+FIXED_BEACON_EVERY = 3    # announce to fixed addresses every N seconds
+                          # (kept low-rate to spare battery and mobile data)
 RX_ACTIVE_WINDOW = 0.4
 POS_FMT = "!ddfH"      # latitude, longitude, accuracy (m), age of fix (s)
 POS_LEN = struct.calcsize(POS_FMT)
@@ -48,13 +51,21 @@ class NullAudio:
 
 
 class Core:
-    def __init__(self, audio=None, port=PORT, broadcast_addrs=None):
+    def __init__(self, audio=None, port=PORT, broadcast_addrs=None,
+                 fixed_peers=None):
         self.audio = audio or NullAudio()
         self.port = port
         # function returning the list of broadcast IPs to announce on
         self._broadcast_addrs = broadcast_addrs or (lambda: ["255.255.255.255"])
         self.my_id = os.urandom(4)
-        self.peers = {}            # (ip, port) -> last time heard
+        # fixed addresses to try besides searching the local network;
+        # entries are "ip" or (ip, port)
+        self.fixed = set((p, port) if isinstance(p, str) else tuple(p)
+                         for p in (fixed_peers or []))
+        # one entry per phone, keyed by its id, so a phone reachable both
+        # directly and over the internet is not counted (or played) twice:
+        # id -> {(ip, port): last time heard on that address}
+        self.peers = {}
         self._talking = False
         self._relay_until = 0.0
         self.last_rx_audio = 0.0
@@ -92,7 +103,7 @@ class Core:
         if not self._running:
             return
         self.stop_talking()
-        for addr in self.peer_list():
+        for addr in self._all_addrs():
             self._send(T_BYE, b"", addr)
         self._running = False
         for t in self._threads:
@@ -105,13 +116,31 @@ class Core:
         self.audio.close()
 
     # ---- state for the screen -------------------------------------------
+    def _best_addr(self, addrs):
+        """Prefer the direct local address over the internet one."""
+        local = [a for a in addrs if a not in self.fixed]
+        pool = local or list(addrs)
+        return max(pool, key=lambda a: addrs[a])
+
     def peer_list(self):
+        """One address per connected phone: where to send its audio."""
         with self._lock:
-            return list(self.peers)
+            return [self._best_addr(addrs) for addrs in self.peers.values() if addrs]
+
+    def _all_addrs(self):
+        with self._lock:
+            return [a for addrs in self.peers.values() for a in addrs]
 
     def peer_count(self):
         with self._lock:
             return len(self.peers)
+
+    def link(self):
+        """'direct', 'internet' or '' - how the phones are connected."""
+        addrs = self.peer_list()
+        if not addrs:
+            return ""
+        return "internet" if all(a in self.fixed for a in addrs) else "direct"
 
     def receiving(self):
         return (time.time() - self.last_rx_audio) < RX_ACTIVE_WINDOW
@@ -125,6 +154,7 @@ class Core:
         pos = self.peer_pos
         return {
             "peers": self.peer_count(),
+            "link": self.link(),
             "receiving": self.receiving(),
             "error": self.error,
             "peer_pos": [pos[0], pos[1], pos[2], now - pos[3]] if pos else None,
@@ -199,20 +229,29 @@ class Core:
             pass  # e.g. no route for 255.255.255.255 on a hotspot host
 
     def _beacon_loop(self):
+        tick = 0
         while self._running:
             now = time.time()
             with self._lock:
-                for addr in [a for a, seen in self.peers.items()
-                             if now - seen > PEER_TIMEOUT]:
-                    del self.peers[addr]
-                known = list(self.peers)
+                for pid in list(self.peers):
+                    addrs = self.peers[pid]
+                    for a in [a for a, seen in addrs.items() if now - seen > (
+                            FIXED_TIMEOUT if a in self.fixed else PEER_TIMEOUT)]:
+                        del addrs[a]
+                    if not addrs:
+                        del self.peers[pid]
+                known = [a for addrs in self.peers.values() for a in addrs]
             try:
                 bcast = [(ip, self.port) for ip in self._broadcast_addrs()]
             except Exception:
                 bcast = [("255.255.255.255", self.port)]
+            targets = set(bcast + [a for a in known if a not in self.fixed])
+            if tick % FIXED_BEACON_EVERY == 0:
+                targets |= self.fixed
             hello = self._hello_payload()
-            for addr in set(bcast + known):
+            for addr in targets:
                 self._send(T_HELLO, hello, addr)
+            tick += 1
             time.sleep(1.0)
         self.audio.thread_done()
 
@@ -229,16 +268,18 @@ class Core:
             if len(data) < HEADER_LEN or data[:4] != MAGIC:
                 continue
             ptype = data[4]
-            if data[5:9] == self.my_id:
+            pid = data[5:9]
+            if pid == self.my_id:
                 continue                      # our own broadcast came back
             if ptype == T_BYE:
                 with self._lock:
-                    self.peers.pop(addr, None)
+                    self.peers.pop(pid, None)
                 continue
             now = time.time()
             with self._lock:
-                is_new = addr not in self.peers
-                self.peers[addr] = now
+                addrs = self.peers.setdefault(pid, {})
+                is_new = addr not in addrs
+                addrs[addr] = now
             self.last_heard = now
             if is_new:
                 # answer directly so discovery works even if only one

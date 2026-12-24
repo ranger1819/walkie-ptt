@@ -6,6 +6,7 @@ from jnius import autoclass, cast
 
 import androidaudio
 import crashlog
+from peers import FIXED_PEERS
 from pttcore import Core
 from pttservice import ServiceLoop
 
@@ -114,7 +115,8 @@ class CallAlert:
 def main():
     androidaudio.acquire_locks(keep_awake=True)
     core = Core(audio=androidaudio.AndroidAudio(),
-                broadcast_addrs=androidaudio.broadcast_addrs)
+                broadcast_addrs=androidaudio.broadcast_addrs,
+                fixed_peers=FIXED_PEERS)
     loop = ServiceLoop(core, alert=CallAlert())
     while True:
         try:
